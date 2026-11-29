@@ -1,0 +1,28 @@
+name: Build installer release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile installer
+        shell: powershell
+        run: .\build.ps1
+      - name: Verify tag and create draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Item -LiteralPath 'dist\BB-Setup.exe').VersionInfo.ProductVersion
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match installer version $version."
+          }
+          gh release view $env:GITHUB_REF_NAME --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          gh release create $env:GITHUB_REF_NAME dist/BB-Setup.exe dist/BB-Setup.exe.sha256 --verify-tag --draft --title "BB Setup $version" --notes-file RELEASE.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
