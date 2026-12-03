@@ -108,3 +108,9 @@ namespace Recovery {
 function Get-Hash([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
 }
+
+function Assert-OfficialDuplicatiZip([string]$Path) {
+    if ((Get-Hash $Path) -ne '4F0F9932BA6D2638C548B9DCB4AC7AB2FD14D244955391AEBF168F5F3F88E641') {
+        throw 'Official Duplicati ZIP SHA-256 mismatch.'
+    }
+}

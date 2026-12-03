@@ -82,7 +82,6 @@ if ($InstallDuplicati -or $DuplicatiZip) {
     $version = '2.4.1.2'
     $tag = 'v2.4.1.2_stable_2026-11-30'
     $name = 'duplicati-2.4.1.2_stable_2026-11-30-win-x64-gui'
-    $expectedHash = '4F0F9932BA6D2638C548B9DCB4AC7AB2FD14D244955391AEBF168F5F3F88E641'
     $toolsRoot = Join-Path $root 'tools'
     [IO.Directory]::CreateDirectory($toolsRoot) | Out-Null
     $target = Join-Path $toolsRoot $name
@@ -93,7 +92,7 @@ if ($InstallDuplicati -or $DuplicatiZip) {
             Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/duplicati/duplicati/releases/download/$tag/$name.zip" -OutFile $DuplicatiZip
         }
         $zip = Get-LocalPath $DuplicatiZip
-        if ((Get-Hash $zip) -ne $expectedHash) { throw 'Official Duplicati ZIP SHA-256 mismatch.' }
+        Assert-OfficialDuplicatiZip $zip
         $temp = Join-Path $toolsRoot ('unpack-' + [guid]::NewGuid().ToString('N'))
         Expand-Archive -LiteralPath $zip -DestinationPath $temp
         $unpacked = Join-Path $temp $name
@@ -104,7 +103,7 @@ if ($InstallDuplicati -or $DuplicatiZip) {
     }
     $settings.duplicati = $exe
 }
-foreach ($file in @('Bridge.ps1','BBSnapshot.ps1','Snapshot.Common.ps1','README.ru.md')) {
+foreach ($file in @('Bridge.ps1','BBSnapshot.ps1','Snapshot.Common.ps1','Usb-Bridge.ps1','README.ru.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $root $file) -Force
 }
 $tempConfig = Join-Path $root ('bridge-' + [guid]::NewGuid().ToString('N') + '.json')

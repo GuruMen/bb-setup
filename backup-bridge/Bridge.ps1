@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Menu','Check','Backup','Restore','USB')][string]$Action='Menu',
+    [ValidateSet('Menu','Check','Backup','Restore','USB','VerifyUSB')][string]$Action='Menu',
     [string]$ConfigPath=(Join-Path $PSScriptRoot 'bridge.local.json'),
     [string]$Destination,
     [string]$Repository,
@@ -11,6 +11,7 @@ param(
 
 . "$PSScriptRoot\Snapshot.Common.ps1"
 . "$PSScriptRoot\BBSnapshot.ps1"
+. "$PSScriptRoot\Usb-Bridge.ps1"
 $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($config.format -ne 1) { throw 'Unsupported configuration version. Run Install-Bridge.ps1.' }
 
@@ -85,19 +86,43 @@ function Invoke-Duplicati([string[]]$Arguments, [Security.SecureString]$Password
 }
 
 if ($Action -eq 'Menu') {
-    Write-Host 'AI Studio Backup Bridge'
-    Write-Host '1. Проверить компоненты'
-    Write-Host '2. Создать локальную копию Duplicati'
-    Write-Host '3. Восстановить в новый каталог'
-    Write-Host '4. Подготовить аварийный архив на USB'
-    $choice = Read-Host 'Выберите действие'
-    if ($choice -notin @('1','2','3','4')) { return }
-    $Action = @{'1'='Check';'2'='Backup';'3'='Restore';'4'='USB'}[$choice]
-    if ($Action -eq 'Restore') { $Destination = Read-Host 'Новый каталог восстановления' }
-    if ($Action -eq 'USB') { $UsbRoot = Read-Host 'Папка для архива на USB, например R:\BB-Rescue' }
-    if ($Action -ne 'Check') {
-        $LocalOnly = (Read-Host 'Подтвердите локальные каталоги вне облачной синхронизации. Введите LOCAL') -ceq 'LOCAL'
+    while ($true) {
+        Write-Host 'AI Studio Backup Bridge'
+        Write-Host '1. Проверить компоненты'
+        Write-Host '2. Создать локальную копию Duplicati'
+        Write-Host '3. Восстановить в новый каталог'
+        Write-Host '4. Создать аварийный архив на USB'
+        Write-Host '5. Проверить архив после повторного подключения USB'
+        Write-Host '0. Выход'
+        $choice = Read-Host 'Выберите действие'
+        if (!$choice -or $choice -eq '0') { return }
+        $selected = @{'1'='Check';'2'='Backup';'3'='Restore';'4'='USB';'5'='VerifyUSB'}[$choice]
+        if (!$selected) { continue }
+        $call = @{ Action=$selected; ConfigPath=$ConfigPath }
+        try {
+            if ($selected -eq 'Restore') { $call.Destination = Read-Host 'Новый каталог восстановления' }
+            if ($selected -in @('Backup','Restore')) {
+                if ((Read-Host 'Подтвердите локальные каталоги вне облачной синхронизации. Введите LOCAL') -cne 'LOCAL') { continue }
+                $call.LocalOnly = $true
+            }
+            if ($selected -in @('USB','VerifyUSB')) {
+                $volume = Select-UsbVolume
+                if (!$volume) { continue }
+                if ($selected -eq 'USB' -and $volume.FileSystem -notin @('NTFS','exFAT')) {
+                    throw 'Для нового архива нужен том NTFS или exFAT. Выберите другой диск.'
+                }
+                $call.UsbRoot = $volume.Root
+                $call.LocalOnly = $true
+            }
+            & $PSCommandPath @call | Out-Host
+        } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
     }
+}
+if ($Action -eq 'VerifyUSB') {
+    if (!$UsbRoot -or $UsbRoot -ne [IO.Path]::GetPathRoot($UsbRoot)) { throw 'Выберите корень USB-тома.' }
+    $receipt = Select-UsbReceipt (Get-LocalPath $config.stateRoot) (Get-LocalPath $UsbRoot)
+    if ($receipt) { Confirm-UsbReceipt $UsbRoot $receipt }
+    return
 }
 Test-BridgePaths
 $versions = Get-BridgeVersions
@@ -123,8 +148,21 @@ if ($Action -eq 'USB') {
         }
     }
     $kit = Get-LocalPath $config.recoveryKit
+    $output = $UsbRoot
+    $fromVolume = $UsbRoot -eq [IO.Path]::GetPathRoot($UsbRoot)
+    if ($fromVolume) {
+        $output = Join-Path $UsbRoot ('AI-Studio-Recovery\USB-' + [guid]::NewGuid().ToString('N'))
+    }
     & (Join-Path $kit 'Setup-Backup.ps1') -VerifyOnly
-    & (Join-Path $kit 'Backup-BB.ps1') -SourceRoot $root -BBExecutable $config.bbExecutable -OutputRoot $UsbRoot -WorkRoot $config.workRoot -OfflineLocalStorage
+    & (Join-Path $kit 'Backup-BB.ps1') -SourceRoot $root -BBExecutable $config.bbExecutable -OutputRoot $output -WorkRoot $config.workRoot -OfflineLocalStorage
+    if ($fromVolume) {
+        $archives = @(Get-ChildItem -LiteralPath $output -Directory | ForEach-Object {
+            $file = Join-Path $_.FullName 'BB-recovery.7z'
+            if (Test-Path -LiteralPath $file -PathType Leaf) { $file }
+        })
+        if ($archives.Count -ne 1) { throw 'В новой папке USB не найден единственный готовый архив.' }
+        Save-UsbReceipt $config.stateRoot $UsbRoot $archives[0]
+    }
     return
 }
 
