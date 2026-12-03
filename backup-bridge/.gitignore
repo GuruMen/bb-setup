@@ -1,0 +1,10 @@
+*.local.json
+state/
+work/
+tools/
+*.lnk
+*.sqlite*
+*.db*
+*.aes
+*.7z
+*.zip
